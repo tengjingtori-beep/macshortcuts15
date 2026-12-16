@@ -1,0 +1,51 @@
+name: Build MacShortcuts15 ipa
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip project
+        run: unzip -o MacShortcuts15.zip
+      - name: Install XcodeGen
+        working-directory: MacShortcuts15
+        run: |
+          brew install xcodegen
+          brew install ldid || true
+          python3 tools/make_icons.py
+          xcodegen generate
+      - name: Build unsigned app
+        working-directory: MacShortcuts15
+        run: |
+          set -o pipefail
+          xcodebuild -project MacShortcuts15.xcodeproj -scheme MacShortcuts15 \
+            -configuration Release -sdk iphoneos -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package ipa
+        working-directory: MacShortcuts15
+        run: |
+          APP=$(find DerivedData/Build/Products -name "MacShortcuts15.app" -maxdepth 2 | head -1)
+          test -n "$APP"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          if command -v ldid >/dev/null; then
+            ldid -SMacIntents/MacIntents.entitlements Payload/MacShortcuts15.app/PlugIns/MacIntents.appex/MacIntents || true
+            ldid -SMacIntentUI/MacIntentUI.entitlements Payload/MacShortcuts15.app/PlugIns/MacIntentUI.appex/MacIntentUI || true
+            ldid -SMacShortcuts15/MacShortcuts15.entitlements Payload/MacShortcuts15.app/MacShortcuts15 || true
+          fi
+          zip -qry MacShortcuts15.ipa Payload
+          cp MacShortcuts15.ipa MacShortcuts15.tipa
+          ls -la MacShortcuts15.ipa
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v0.1.0-build${{ github.run_number }}" \
+            MacShortcuts15/MacShortcuts15.ipa MacShortcuts15/MacShortcuts15.tipa \
+            --title "MacShortcuts15 0.1.0 build ${{ github.run_number }}" \
+            --notes "iPhone 7 / iOS 15. Install with TrollStore."
